@@ -325,3 +325,10 @@ def hyperparameter_optimizer(path_datasets_folder=os.path.join('.', 'datasets'),
                              n_exogenous_inputs=n_exogenous_inputs)
 
     fmin(fmin_objective, space=space, algo=tpe.suggest, max_evals=max_evals, trials=trials, verbose=False)
+
+    # The objective saves the trials object at the start of each iteration, i.e. before the result
+    # of the current iteration is known. Without saving it again here, the result of the last
+    # iteration would be missing from the trials file and, if that iteration were the best one,
+    # the DNN class would later read a sub-optimal set of hyperparameters.
+    with open(trials_file_path, "wb") as trials_file:
+        pc.dump(trials, trials_file)

@@ -24,7 +24,15 @@ class MedianScaler(object):
             return -1
 
         self.median = np.median(data, axis=0)
-        self.mad = mad(data, axis=0)
+
+        # The MAD is 0 for any feature where more than half of the values are equal (e.g. prices
+        # stuck at a floor or cap, or a binary exogenous input). Dividing by 0 would turn the whole
+        # feature into inf/NaN and with it the forecast. In that case the standard deviation
+        # (which estimates the same scale as the normalized MAD for Gaussian data) is used instead,
+        # and 1 for features that are constant, as done by sklearn's StandardScaler
+        mad_values = np.asarray(mad(data, axis=0), dtype=float)
+        std_values = np.std(data, axis=0)
+        self.mad = np.where(mad_values > 0, mad_values, np.where(std_values > 0, std_values, 1.0))
         self.fitted = True
         
     def fit_transform(self, data):
