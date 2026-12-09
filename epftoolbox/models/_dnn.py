@@ -985,6 +985,9 @@ def _build_and_split_XYs(dfTrain, features, shuffle_train, n_exogenous_inputs, d
     indexTest = indexTest.index
 
 
+    # Chronological position of each sample, used below to purge the validation dataset
+    sample_position = np.arange(Xtrain.shape[0])
+
     if shuffle_train:
         nVal = int(percentage_val * Xtrain.shape[0])
 
@@ -993,14 +996,22 @@ def _build_and_split_XYs(dfTrain, features, shuffle_train, n_exogenous_inputs, d
             # hyperparameter optimization process
             np.random.seed(7)
 
-        # We shuffle the data per week to avoid data contamination
-        index = np.arange(Xtrain.shape[0])
-        index_week = index[::7]
+        # We shuffle the data per week to avoid data contamination. Each block must contain one week
+        # of samples: 7 samples when there is one sample per day, but 7 * nfreq samples with data
+        # augmentation, where there is one sample per time step. Using blocks of 7 samples with data
+        # augmentation would make blocks of 7 hours, so almost every validation sample would share
+        # most of its target values and inputs with a neighbouring training sample.
+        # Without data augmentation the shuffled order is identical to the previous implementation.
+        samples_per_week = 7 * nfreq if data_augmentation else 7
+        n_samples = Xtrain.shape[0]
+        index_week = np.arange(0, n_samples, samples_per_week)
         np.random.shuffle(index_week)
-        index_shuffle = [ind + i for ind in index_week for i in range(7) if ind + i in index]
+        index_shuffle = [ind + i for ind in index_week for i in range(samples_per_week)
+                         if ind + i < n_samples]
 
         Xtrain = Xtrain[index_shuffle]
         Ytrain = Ytrain[index_shuffle]
+        sample_position = sample_position[index_shuffle]
 
     else:
         nVal = int(percentage_val * Xtrain.shape[0])
@@ -1010,5 +1021,22 @@ def _build_and_split_XYs(dfTrain, features, shuffle_train, n_exogenous_inputs, d
     Xtrain = Xtrain[:nTrain] # first nTrain obs
     Yval = Ytrain[nTrain:]
     Ytrain = Ytrain[:nTrain]
+
+    # With data augmentation consecutive samples are one time step apart, so a validation sample
+    # next to a training sample (at the edges of the weekly blocks) shares up to nfreq - 1 target
+    # values with it. Those validation samples are removed so that early stopping and the
+    # hyperparameter optimization are evaluated on data the network has not been trained on.
+    # Without data augmentation samples are one day apart, targets never overlap, and nothing changes
+    if data_augmentation and nVal > 0:
+        window = nfreq - 1
+        is_train = np.zeros(sample_position.shape[0], dtype=bool)
+        is_train[sample_position[:nTrain]] = True
+        n_train_before = np.concatenate([[0], np.cumsum(is_train)])
+        val_position = sample_position[nTrain:]
+        lower = np.clip(val_position - window, 0, is_train.shape[0])
+        upper = np.clip(val_position + window + 1, 0, is_train.shape[0])
+        no_overlap = (n_train_before[upper] - n_train_before[lower]) == 0
+        Xval = Xval[no_overlap]
+        Yval = Yval[no_overlap]
 
     return Xtrain, Ytrain, Xval, Yval, Xtest, Ytest, indexTest
