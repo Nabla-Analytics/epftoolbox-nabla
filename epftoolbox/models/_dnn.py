@@ -279,22 +279,19 @@ class DNNModel(object):
             valError, valMAE = self._obtain_metrics(valX, valY)
 
             # Early-stopping
-            # Checking if current validation metrics are better than best so far metrics.
+            # A single criterion is used: the validation MAE in the original price units, i.e. the
+            # same metric used by the hyperparameter optimization and to evaluate the forecasts.
+            # The keras loss (valError) is not used as a criterion because it is computed in the
+            # scaled space and it includes the l1 regularization penalty, so it can improve while
+            # the forecast error gets worse. Tracking two criteria also allowed the best MAE to
+            # increase and the restored weights to be optimal under neither of them.
             # If the network does not improve, we stop.
             # If it improves, the optimal weights are saved
-            if valError < bestError:
+            if valMAE < bestMAE:
                 countNoImprovement = 0
                 bestWeights = self.model.get_weights()
-
+                bestMAE = valMAE
                 bestError = valError
-                bestMAE = valMAE
-                if valMAE < bestMAE:
-                    bestMAE = valMAE
-
-            elif valMAE < bestMAE:
-                countNoImprovement = 0
-                bestWeights = self.model.get_weights()
-                bestMAE = valMAE
             else:
                 countNoImprovement += 1
 
